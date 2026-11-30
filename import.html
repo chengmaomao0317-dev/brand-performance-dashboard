@@ -55,6 +55,7 @@ tr.warn td{background:#fff8e6}
       <button data-tab="prompt">給 Claude 的整理指令</button>
       <button data-tab="log">匯入紀錄</button>
       <button data-tab="query">查詢資料</button>
+      <button data-tab="summary">每月總結文字</button>
     </div>
 
     <!-- 日報匯入 -->
@@ -128,6 +129,18 @@ tr.warn td{background:#fff8e6}
       </div>
     </section>
 
+    <!-- 每月總結文字 -->
+    <section data-pane="summary" class="card hidden">
+      <p class="hint">這裡填的文字會顯示在報表「週報簡表」下方的「每月總結」。數字會自動計算，這裡只要填店長反饋和客服預約。沒填的欄位不會顯示。</p>
+      <div class="row" style="margin-top:0">
+        <label>月份 <input type="month" id="smMonth" style="font-size:14px;padding:6px 8px;border:1px solid #ddd;border-radius:8px"></label>
+        <button class="btn" id="btnSmLoad">讀取</button>
+        <button class="btn primary" id="btnSmSave">儲存</button>
+        <span id="smStatus" style="font-size:14px"></span>
+      </div>
+      <div id="smForm"></div>
+    </section>
+
     <!-- 匯入紀錄 -->
     <section data-pane="log" class="card hidden">
       <p class="hint">最近 30 次匯入。「復原」會把該次匯入影響的資料還原成匯入前的樣子。</p>
@@ -190,7 +203,7 @@ onAuthStateChanged(auth, u => {
   $('locked').classList.toggle('hidden', ok);
   $('app').classList.toggle('hidden', !ok);
   $('locked').textContent = u && !ok ? '這個帳號沒有匯入權限，請改用編輯者帳號登入。' : '請用編輯者帳號登入後才能匯入資料。';
-  if (ok) { loadPrompt(); loadLog(); }
+  if (ok) { loadPrompt(); loadLog(); if (location.hash === '#summary') document.querySelector('.tabs button[data-tab="summary"]').click(); }
 });
 
 // ───────── 分頁 ─────────
@@ -199,6 +212,7 @@ document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
   document.querySelectorAll('[data-pane]').forEach(p => p.classList.toggle('hidden', p.dataset.pane !== b.dataset.tab));
   if (b.dataset.tab === 'log') loadLog();
   if (b.dataset.tab === 'query') initQuery();
+  if (b.dataset.tab === 'summary') initSummary();
 });
 
 // ───────── 工具 ─────────
@@ -609,6 +623,78 @@ $('btnDlKi').onclick = async () => {
     download(`原綺回約_${today()}.csv`, toCsv(['月份','門市','諮詢師','回約','取消','到場','業績'], rows), 'text/csv;charset=utf-8');
     $('dlStatus').innerHTML = '<span class="msg-ok">已下載</span>';
   } catch (e) { $('dlStatus').innerHTML = '<span class="msg-err">下載失敗：' + esc(e.message) + '</span>'; }
+};
+
+// ───────── 每月總結文字 ─────────
+const SM_BRANDS = [
+  { bk:'ki', label:'原綺', stores:[['ki_taipei','台北原綺'],['ki_taichung','台中原綺']] },
+  { bk:'wo', label:'原渥', stores:[['wo_zhanqian','站前'],['wo_daan','大安'],['wo_zhongxiao','忠孝'],['wo_banqiao','板橋'],['wo_dongmen','東門'],['wo_taichung','台中']] },
+];
+const taStyle = 'width:100%;min-height:44px;font-size:13px;line-height:1.5;padding:6px 8px;border:1px solid #ddd;border-radius:8px;font-family:inherit;resize:vertical';
+function smBuild() {
+  $('smForm').innerHTML = SM_BRANDS.map(B => `
+    <h3 style="font-size:16px;margin:22px 0 8px">${B.label}</h3>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px">
+      ${B.stores.map(([sk, nm]) => `<div style="border:1px solid #eee;border-radius:10px;padding:10px 12px">
+        <b style="font-size:14px">${nm}</b>
+        ${[['old','舊客反饋'],['new','新客反饋'],['all','綜合反饋']].map(([k, l]) => `<div style="margin-top:6px;font-size:12px;color:#777">${l}</div><textarea data-sm="stores.${sk}.${k}" style="${taStyle}"></textarea>`).join('')}
+      </div>`).join('')}
+    </div>
+    <div style="border:1px solid #eee;border-radius:10px;padding:10px 12px;margin-top:12px;background:#faf9f6">
+      <b style="font-size:14px">${B.label}客服預約</b>
+      <div style="margin-top:6px;font-size:12px;color:#777">狀態</div>
+      <select data-sm="cs.${B.bk}.status" style="font-size:14px;padding:5px 8px;border:1px solid #ddd;border-radius:8px"><option value="">—</option><option>達標</option><option>未達標</option></select>
+      ${[['rate','轉換率（例：7%）'],['marketing','行銷'],['sales','業務'],['plan','調整方向'],['issue','問題點']].map(([k, l]) => `<div style="margin-top:6px;font-size:12px;color:#777">${l}</div><textarea data-sm="cs.${B.bk}.${k}" style="${taStyle}"></textarea>`).join('')}
+    </div>`).join('');
+}
+// 11 月初版內容（雲端還沒存過時自動帶入，存檔後以雲端為準）
+const SM_SEED = { '2026-11': {
+  stores: {
+    wo_zhanqian: { old:'股票跌不續購', new:'家庭主婦／新娘／未成年沒工作' },
+    wo_daan: { old:'活動力度不足，僅能打到胸／童顏特定族群', new:'嫌貴、單次體驗多、外縣市' },
+    wo_zhongxiao: { old:'才剛續療程沒多久，本月活動剛好不是客人想要的', new:'客單微幅下降，但 17,000 仍高於平均' },
+    wo_banqiao: { old:'客單雖下降，但 10 月有達 4,400 高於平均，應是九宮格活動力度大', new:'新莊附近客人較小資，客群設 25–45 歲可接受' },
+    wo_dongmen: { all:'年紀大偏好多部位調整，送課程力度大；年紀小偏好小套組' },
+    wo_taichung: { old:'賣 110 面膜加購居多拉低客單，10 月大活動後陣痛期', all:'體雕為大宗，童顏優惠組還是有機會' },
+  },
+  cs: {
+    ki: { status:'未達標', rate:'持平在 7%', plan:'1. 微酵術預約率高，提高預算\n2. 提升唇曝光量' },
+    wo: { status:'未達標', issue:'暄穎話術及預約表卡關，會進一步協助調整改善' },
+  },
+} };
+async function smLoad() {
+  const ym = $('smMonth').value; if (!ym) return;
+  $('smStatus').textContent = '讀取中…';
+  try {
+    const snap = await getDoc(doc(db, 'settings', 'summary_' + ym));
+    const v = snap.exists() ? snap.data() : (SM_SEED[ym] || {});
+    document.querySelectorAll('[data-sm]').forEach(el => {
+      el.value = el.dataset.sm.split('.').reduce((o, k) => (o || {})[k], v) || '';
+    });
+    $('smStatus').innerHTML = snap.exists() ? '<span class="msg-ok">已讀取 ' + ym + '</span>' : (SM_SEED[ym] ? '<span class="msg-warn">已帶入 ' + ym + ' 初版內容，確認後按「儲存」</span>' : '<span style="color:#999">' + ym + ' 還沒有內容</span>');
+  } catch (e) { $('smStatus').innerHTML = '<span class="msg-err">讀取失敗：' + esc(e.message) + '</span>'; }
+}
+function initSummary() {
+  if (!$('smForm').innerHTML) {
+    smBuild();
+    const d = new Date(); d.setDate(1); if (new Date().getDate() <= 10) d.setMonth(d.getMonth() - 1);
+    $('smMonth').value = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+    smLoad();
+  }
+}
+$('btnSmLoad').onclick = smLoad;
+$('smMonth').onchange = smLoad;
+$('btnSmSave').onclick = async () => {
+  const ym = $('smMonth').value; if (!ym || !user) return;
+  const v = { stores:{}, cs:{} };
+  document.querySelectorAll('[data-sm]').forEach(el => {
+    const [a, b, c] = el.dataset.sm.split('.');
+    ((v[a][b] = v[a][b] || {}))[c] = el.value.trim();
+  });
+  try {
+    await setDoc(doc(db, 'settings', 'summary_' + ym), { ...v, month: ym, updatedBy: user.email, updatedAt: serverTimestamp() });
+    $('smStatus').innerHTML = '<span class="msg-ok">已儲存 ' + ym + '，報表重新整理後就會看到。</span>';
+  } catch (e) { $('smStatus').innerHTML = '<span class="msg-err">儲存失敗：' + esc(e.message) + '</span>'; }
 };
 </script>
 </body>

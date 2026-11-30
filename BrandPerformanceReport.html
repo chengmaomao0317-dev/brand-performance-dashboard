@@ -968,6 +968,7 @@ function checkPw(){
   <!-- ── TAB 7: 週報簡表 ── -->
   <div id="tab6" class="tab-content">
     <div id="weekly-tab-body"></div>
+    <div id="monthly-summary-body"></div>
   </div>
 
 </div>
@@ -980,10 +981,13 @@ window.__DATA_SOURCE = '';
 window.__csReady = (async () => {
   try {
     const FB = 'https://www.gstatic.com/firebasejs/10.12.2/';
-    const [{ initializeApp }, { getFirestore, collection, getDocs }, { firebaseConfig }] = await Promise.all([
-      import(FB + 'firebase-app.js'), import(FB + 'firebase-firestore.js'), import('./firebase-config.js')
+    // 設定值直接寫在這裡（不用 import 檔案），電腦上直接打開 HTML 也讀得到雲端資料
+    const firebaseConfig = { apiKey: "AIzaSyBky02bKmEFXmGhUFwC_sfDIcjwqUUViE8", authDomain: "brand-performance-f8b01.firebaseapp.com", projectId: "brand-performance-f8b01", storageBucket: "brand-performance-f8b01.firebasestorage.app", messagingSenderId: "101750341824", appId: "1:101750341824:web:99a17cc71ec35bd209ad25" };
+    const [{ initializeApp }, { getFirestore, collection, getDocs, doc, getDoc }] = await Promise.all([
+      import(FB + 'firebase-app.js'), import(FB + 'firebase-firestore.js')
     ]);
     const db = getFirestore(initializeApp(firebaseConfig));
+    window.__fs = { db, doc, getDoc };
     const [cs, ki] = await Promise.all([getDocs(collection(db, 'cs_months')), getDocs(collection(db, 'ki_rebook'))]);
     const records = [];
     cs.docs.sort((a, b) => a.id.localeCompare(b.id)).forEach(d => records.push(...(d.data().records || [])));
@@ -5249,6 +5253,96 @@ function renderWeeklyTab(){
 
   el.innerHTML = header + grid;
 }
+
+// ══════════════════════════════════════════
+//  每月總結（週報簡表下方；數字取 DATA[sk].months，文字取 Firestore settings/summary_YYYY-MM）
+// ══════════════════════════════════════════
+const MS_STORES = {
+  ki: { label:'原綺', keys:['ki_taipei','ki_taichung'], names:{ki_taipei:'台北原綺', ki_taichung:'台中原綺'}, tgt:null },
+  wo: { label:'原渥', keys:['wo_zhanqian','wo_daan','wo_zhongxiao','wo_banqiao','wo_dongmen','wo_taichung'],
+        names:{wo_zhanqian:'站前', wo_daan:'大安', wo_zhongxiao:'忠孝', wo_banqiao:'板橋', wo_dongmen:'東門', wo_taichung:'台中'},
+        tgt:{ new:15000, old:3000 } },
+};
+const _msNotes = {};
+function _msEsc(t){ return String(t||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])).replace(/\n/g,'<br>'); }
+function _msMonth(sk, idx){
+  const d = DATA[sk]; if(!d || !d.months) return null;
+  const m = d.months.find(x=>x.m===(idx+1)+'月'); if(!m) return null;
+  const tgt = m.tgt || (d.monthly_tgt ? d.monthly_tgt[idx] : 0) || 0;
+  const ach = m.achieve!=null ? m.achieve : (tgt && m.rev>0 ? m.rev/tgt : null);
+  return { newN:m.new_n||0, newAvg:m.new_n?Math.round(m.new_rev/m.new_n):0, oldN:m.old_n||0, oldAvg:m.old_n?Math.round(m.old_rev/m.old_n):0, ach };
+}
+function _msChg(a, b, money){
+  // a=上月 b=本月；±5% 內視為持平
+  const fmt = v => money ? '$'+v.toLocaleString() : v.toLocaleString();
+  if(!a) return `<span style="color:#999">${fmt(a)} → </span>${fmt(b)}`;
+  const pct = Math.round((b-a)/a*100);
+  const clr = Math.abs(pct)<5 ? '#999' : pct>0 ? '#2a7a4a' : '#a32d2d';
+  const tag = Math.abs(pct)<5 ? `持平 ${pct>0?'+':''}${pct}%` : `${pct>0?'▲':'▼'} ${Math.abs(pct)}%`;
+  return `<span style="color:#999">${fmt(a)} → </span>${fmt(b)} <span style="color:${clr};font-size:11px;margin-left:2px">${tag}</span>`;
+}
+function _msAvg(a, b, tgt){
+  const html = _msChg(a, b, true);
+  if(!tgt) return html;
+  const clr = b>=tgt ? '#2a7a4a' : '#a32d2d';
+  return html.replace(/<\/span>\$([\d,]+) /, `</span><span style="color:${clr};font-weight:600">$$$1</span> `);
+}
+function _msCard(bk, sk, idx, notes){
+  const B = MS_STORES[bk], cur = _msMonth(sk, idx), prev = idx>0 ? _msMonth(sk, idx-1) : null;
+  if(!cur) return '';
+  const p = prev || {newN:0,newAvg:0,oldN:0,oldAvg:0};
+  const ach = cur.ach, ok = ach!=null && Math.round(ach*100)>=100;
+  const badge = ach==null ? '' : `<span style="font-size:11px;padding:1px 8px;border-radius:999px;background:${ok?'#e8f4ec':'#fbeaea'};color:${ok?'#2a7a4a':'#a32d2d'}">${ok?'達標':'未達標'} ${Math.round(ach*100)}%</span>`;
+  const n = (notes.stores||{})[sk] || {};
+  const row = (lbl, k, html) => `<tr><td style="color:#999;width:34px;padding:3px 0">${lbl}</td><td style="color:#999;width:30px">${k}</td><td>${html}</td></tr>`;
+  const fb = [['舊客',n.old],['新客',n.new],['綜合',n.all]].filter(x=>x[1]&&x[1].trim());
+  return `<div style="border:1px solid #ebe9e4;border-radius:10px;padding:10px 12px;background:#fff">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><span style="font-weight:600;font-size:14px">${B.names[sk]}</span>${badge}</div>
+    <table style="width:100%;border-collapse:collapse;font-size:12px">
+      ${row('舊客','人數',_msChg(p.oldN,cur.oldN,false))}
+      ${row('','客單',_msAvg(p.oldAvg,cur.oldAvg,B.tgt&&B.tgt.old))}
+      ${row('新客','人數',_msChg(p.newN,cur.newN,false))}
+      ${row('','客單',_msAvg(p.newAvg,cur.newAvg,B.tgt&&B.tgt.new))}
+    </table>
+    ${fb.length?`<div style="margin-top:6px;padding-top:6px;border-top:1px dashed #e5e3de;font-size:12px;color:#666;line-height:1.6">${fb.map(x=>`<b style="color:#333;font-weight:600">${x[0]}</b>　${_msEsc(x[1])}`).join('<br>')}</div>`:''}
+  </div>`;
+}
+function _msCs(bk, notes){
+  const c = (notes.cs||{})[bk] || {};
+  const rows = [['轉換率',c.rate],['行銷',c.marketing],['業務',c.sales],['調整方向',c.plan],['問題點',c.issue]];
+  const st = c.status ? `<span style="font-size:11px;padding:1px 8px;border-radius:999px;background:${c.status==='達標'?'#e8f4ec':'#fbeaea'};color:${c.status==='達標'?'#2a7a4a':'#a32d2d'};margin-left:6px">${c.status}</span>` : '';
+  return `<div style="margin-top:10px;border-radius:10px;background:#f6f5f2;padding:10px 12px;font-size:12px;line-height:1.7">
+    <b style="font-weight:600">${MS_STORES[bk].label}客服預約</b>${st}
+    ${rows.map(([k,v])=>`<div style="display:flex;gap:8px"><span style="color:#999;width:56px;flex-shrink:0">${k}</span><span>${v&&String(v).trim()?_msEsc(v):'<span style="color:#ccc">（未填）</span>'}</span></div>`).join('')}
+  </div>`;
+}
+function renderMonthlySummary(){
+  const el = document.getElementById('monthly-summary-body'); if(!el) return;
+  const idx = (typeof _wrMoIdx!=='undefined') ? _wrMoIdx : new Date().getMonth();
+  const ym = `${new Date().getFullYear()}-${String(idx+1).padStart(2,'0')}`;
+  const draw = () => {
+    const notes = _msNotes[ym] || {};
+    el.innerHTML = `<div style="max-width:1100px;margin:28px 0 8px">
+      <div style="display:flex;align-items:baseline;gap:10px;margin-bottom:10px"><span style="font-size:18px;font-weight:700">每月總結</span>
+        <span style="font-size:12px;color:#999">${idx+1} 月 vs ${idx>0?idx:12} 月｜客單＝業績÷人數｜±5% 內為持平</span>
+        <a href="import.html#summary" style="margin-left:auto;font-size:12px;color:#185fa5;text-decoration:none">✎ 編輯文字</a></div>
+      ${['ki','wo'].map(bk=>{ const B=MS_STORES[bk]; return `<div style="background:#fff;border:1px solid #ebe9e4;border-radius:14px;padding:16px 18px;margin-bottom:14px">
+        <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:12px"><span style="font-size:17px;font-weight:700">${B.label}｜每月總結</span>
+          <span style="font-size:12px;color:#999">${idx+1} 月 vs ${idx>0?idx:12} 月</span>
+          ${B.tgt?`<span style="font-size:11px;padding:2px 8px;border-radius:999px;background:#f1efe8;color:#666">客單指標：新客 $${B.tgt.new.toLocaleString()}｜舊客 $${B.tgt.old.toLocaleString()}</span>`:''}</div>
+        <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">${B.keys.map(sk=>_msCard(bk,sk,idx,notes)).join('')}</div>
+        ${_msCs(bk,notes)}
+      </div>`; }).join('')}
+    </div>`;
+  };
+  draw();
+  if(!_msNotes[ym] && window.__fs){
+    const { db, doc, getDoc } = window.__fs;
+    getDoc(doc(db,'settings','summary_'+ym)).then(s=>{ _msNotes[ym] = s.exists()? s.data() : {}; draw(); }).catch(()=>{});
+  }
+}
+const __renderWeeklyTabOrig = renderWeeklyTab;
+renderWeeklyTab = function(){ __renderWeeklyTabOrig.apply(this, arguments); renderMonthlySummary(); };
 
 function renderNcModal(){
   const now = new Date();
