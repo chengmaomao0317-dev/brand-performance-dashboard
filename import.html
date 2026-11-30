@@ -54,6 +54,7 @@ tr.warn td{background:#fff8e6}
       <button data-tab="rebook">原綺回約匯入</button>
       <button data-tab="prompt">給 Claude 的整理指令</button>
       <button data-tab="log">匯入紀錄</button>
+      <button data-tab="query">查詢資料</button>
     </div>
 
     <!-- 日報匯入 -->
@@ -91,6 +92,37 @@ tr.warn td{background:#fff8e6}
         <button class="btn primary" id="btnCopy">複製指令</button>
         <button class="btn" id="btnSavePrompt">儲存修改</button>
         <span id="promptStatus" style="font-size:14px"></span>
+      </div>
+    </section>
+
+    <!-- 查詢資料 -->
+    <section data-pane="query" class="hidden">
+      <div class="card">
+        <div class="row" style="margin-top:0">
+          <label>月份 <select id="qMonth"></select></label>
+          <label>門市 <select id="qStore"></select></label>
+          <label>日期 <input type="date" id="qDate" style="font-size:14px;padding:6px 8px;border:1px solid #ddd;border-radius:8px"></label>
+          <label>諮詢師 <input id="qCs" style="width:90px;font-size:14px;padding:7px 8px;border:1px solid #ddd;border-radius:8px"></label>
+          <label>客人 <input id="qName" style="width:100px;font-size:14px;padding:7px 8px;border:1px solid #ddd;border-radius:8px"></label>
+          <button class="btn primary" id="btnQuery">查詢</button>
+          <button class="btn" id="btnQueryCsv" disabled>下載查詢結果</button>
+          <button class="btn" id="btnReload" title="重新從雲端讀取">↻</button>
+        </div>
+        <div id="qSummary" style="font-size:14px;margin-top:14px"></div>
+        <div id="qResult"></div>
+      </div>
+      <div class="card">
+        <h3 style="font-size:16px;margin:0 0 6px">備份到電腦</h3>
+        <p class="hint">下載雲端上「全部」資料（不受上面的篩選影響）。建議每週或每月下載一次，放進電腦的「原渥集團業績總表」資料夾。<br>
+        ・<b>consultant_data.js</b>：完整備份，直接覆蓋資料夾裡的同名檔案再用 GitHub Desktop 推送。報表讀不到雲端時會用它當備援；之後跟 Claude 對話時，Claude 也能從這個檔案查舊資料。<br>
+        ・<b>Excel（CSV）</b>：用 Excel 打開就能篩選、查看。<br>
+        ・<b>原綺回約（CSV）</b>：各月各諮詢師的回約、取消、業績。</p>
+        <div class="row">
+          <button class="btn primary" id="btnDlJs">下載 consultant_data.js</button>
+          <button class="btn" id="btnDlCsv">下載 Excel（CSV）</button>
+          <button class="btn" id="btnDlKi">下載原綺回約（CSV）</button>
+        </div>
+        <div id="dlStatus" style="font-size:14px;margin-top:10px"></div>
       </div>
     </section>
 
@@ -164,6 +196,7 @@ document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
   document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b));
   document.querySelectorAll('[data-pane]').forEach(p => p.classList.toggle('hidden', p.dataset.pane !== b.dataset.tab));
   if (b.dataset.tab === 'log') loadLog();
+  if (b.dataset.tab === 'query') initQuery();
 });
 
 // ───────── 工具 ─────────
@@ -468,6 +501,110 @@ async function undo(id) {
     loadLog();
   } catch (e) { alert('復原失敗：' + e.message); }
 }
+
+// ───────── 查詢＋備份 ─────────
+const STORE_LABEL = {
+  'wo_zhanqian|wo':'館前', 'wo_daan|wo':'大安', 'wo_zhongxiao|wo':'忠孝', 'wo_dongmen|wo':'東門',
+  'wo_banqiao|wo':'板橋', 'wo_taichung|wo':'台中', 'ki_taipei|ki':'台北原綺', 'ki_taichung|ki':'台中原綺', 'wo_dongmen|ki':'東門原綺',
+};
+const labelOf = r => STORE_LABEL[r.storeKey + '|' + r.brandKey] || r.store;
+let allRecs = null, qRows = [];
+async function loadAll(force) {
+  if (allRecs && !force) return allRecs;
+  const snap = await getDocs(collection(db, 'cs_months'));
+  allRecs = [];
+  snap.docs.sort((a, b) => a.id.localeCompare(b.id)).forEach(d => allRecs.push(...(d.data().records || [])));
+  return allRecs;
+}
+function flatRows(recs) {
+  const out = [];
+  recs.forEach(r => (r.clients || []).forEach(c => out.push({
+    date: r.date, store: labelOf(r), brand: r.brand, consultant: r.consultant, type: c.type,
+    trial: c.trial_amt || 0, total: c.total_amt || 0, product: c.product_amt || 0, name: c.name || '',
+    note: c.noVisit ? 'noVisit' : c.noCount ? 'noCount' : '',
+  })));
+  return out.sort((a, b) => b.date.localeCompare(a.date) || a.store.localeCompare(b.store) || a.consultant.localeCompare(b.consultant));
+}
+async function initQuery() {
+  if ($('qMonth').options.length) return;
+  $('qSummary').textContent = '讀取中…';
+  try {
+    const recs = await loadAll();
+    const months = [...new Set(recs.map(r => r.date.slice(0, 7)))].sort().reverse();
+    $('qMonth').innerHTML = months.map(m => `<option>${m}</option>`).join('') + '<option value="">全部</option>';
+    $('qStore').innerHTML = '<option value="">全部</option>' + Object.values(STORE_LABEL).map(n => `<option>${n}</option>`).join('');
+    $('qSummary').textContent = '';
+    runQuery();
+  } catch (e) { $('qSummary').innerHTML = '<span class="msg-err">讀取失敗：' + esc(e.message) + '</span>'; }
+}
+function runQuery() {
+  const mo = $('qMonth').value, st = $('qStore').value, dt = $('qDate').value, cs = $('qCs').value.trim(), nm = $('qName').value.trim();
+  qRows = flatRows(allRecs || []).filter(r =>
+    (dt ? r.date === dt : (!mo || r.date.startsWith(mo))) && (!st || r.store === st) &&
+    (!cs || r.consultant.includes(cs)) && (!nm || r.name.includes(nm)));
+  const visit = qRows.filter(r => !r.note).length;
+  const nw = qRows.filter(r => r.type === '新客' && r.note !== 'noCount');
+  const deal = nw.filter(r => r.total > r.trial).length;
+  const sub = qRows.reduce((a, r) => a + Math.max(r.total, r.trial) + r.product, 0);
+  $('qSummary').innerHTML = `共 <b>${qRows.length}</b> 筆｜來客 ${visit}｜新客 ${nw.length}（成交 ${deal}）｜小計合計 ${fmt(sub)}${qRows.length > 500 ? '｜只顯示前 500 筆，完整資料請按「下載查詢結果」' : ''}`;
+  $('qResult').innerHTML = qRows.length ? '<table><tr><th>日期</th><th>門市</th><th>諮詢師</th><th>客別</th><th class="num">體驗</th><th class="num">總金額</th><th class="num">產品</th><th>客人</th><th>註記</th></tr>' +
+    qRows.slice(0, 500).map(r => `<tr><td>${r.date.slice(5)}</td><td>${esc(r.store)}</td><td>${esc(r.consultant)}</td><td>${esc(r.type)}</td><td class="num">${r.trial ? r.trial.toLocaleString() : ''}</td><td class="num">${r.total ? r.total.toLocaleString() : ''}</td><td class="num">${r.product ? r.product.toLocaleString() : ''}</td><td>${esc(r.name)}</td><td style="color:#999">${r.note}</td></tr>`).join('') + '</table>'
+    : '<p class="hint" style="margin-top:12px">沒有符合條件的資料。</p>';
+  $('btnQueryCsv').disabled = !qRows.length;
+}
+$('btnQuery').onclick = runQuery;
+['qMonth', 'qStore', 'qDate'].forEach(id => $(id).onchange = runQuery);
+['qCs', 'qName'].forEach(id => $(id).onkeydown = e => { if (e.key === 'Enter') runQuery(); });
+$('btnReload').onclick = async () => { $('qSummary').textContent = '重新讀取中…'; await loadAll(true); runQuery(); };
+
+const today = () => new Date().toISOString().slice(0, 10);
+function download(name, text, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+const csvCell = v => { const s = String(v ?? ''); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+const toCsv = (head, rows) => '﻿' + [head, ...rows].map(r => r.map(csvCell).join(',')).join('\r\n');
+const rowsCsv = rows => toCsv(['日期','門市','品牌','諮詢師','客別','體驗金額','總金額','產品金額','客戶姓名','註記'],
+  rows.map(r => [r.date, r.store, r.brand, r.consultant, r.type, r.trial, r.total, r.product, r.name, r.note]));
+
+$('btnQueryCsv').onclick = () => download(`查詢結果_${today()}.csv`, rowsCsv(qRows), 'text/csv;charset=utf-8');
+$('btnDlCsv').onclick = async () => {
+  try { const recs = await loadAll(true); download(`業績總表_全部資料_${today()}.csv`, rowsCsv(flatRows(recs)), 'text/csv;charset=utf-8'); $('dlStatus').innerHTML = '<span class="msg-ok">已下載</span>'; }
+  catch (e) { $('dlStatus').innerHTML = '<span class="msg-err">下載失敗：' + esc(e.message) + '</span>'; }
+};
+$('btnDlJs').onclick = async () => {
+  try {
+    const recs = [...await loadAll(true)].sort((a, b) => a.date.localeCompare(b.date) || a.storeKey.localeCompare(b.storeKey));
+    const body = recs.map(r => '  ' + JSON.stringify(r) + ',').join('\n');
+    const js = `// ══════════════════════════════════════════
+//  CONSULTANT DATA（諮詢師成交記錄）— 從 Firestore 匯出的備份
+//  匯出時間：${new Date().toLocaleString('zh-TW')}｜${recs.length} 筆記錄
+//  報表平常讀 Firestore；讀不到時才用這個檔案。不要手動編輯，新增資料請用 import.html。
+// ══════════════════════════════════════════
+
+const CONSULTANT_RECORDS = [
+${body}
+];
+`;
+    download('consultant_data.js', js, 'text/javascript;charset=utf-8');
+    $('dlStatus').innerHTML = `<span class="msg-ok">已下載 ${recs.length} 筆。請覆蓋資料夾裡的 consultant_data.js，再用 GitHub Desktop 推送。</span>`;
+  } catch (e) { $('dlStatus').innerHTML = '<span class="msg-err">下載失敗：' + esc(e.message) + '</span>'; }
+};
+$('btnDlKi').onclick = async () => {
+  try {
+    const snap = await getDocs(collection(db, 'ki_rebook'));
+    const rows = [];
+    snap.docs.sort((a, b) => a.id.localeCompare(b.id)).forEach(d => {
+      const v = d.data();
+      Object.entries(v.cs || {}).forEach(([sk, cs]) => Object.entries(cs).forEach(([n, x]) =>
+        rows.push([d.id, sk === 'ki_taipei' ? '台北原綺' : '台中原綺', n, x.回約, x.取消, x.回約 - x.取消, x.業績])));
+    });
+    download(`原綺回約_${today()}.csv`, toCsv(['月份','門市','諮詢師','回約','取消','到場','業績'], rows), 'text/csv;charset=utf-8');
+    $('dlStatus').innerHTML = '<span class="msg-ok">已下載</span>';
+  } catch (e) { $('dlStatus').innerHTML = '<span class="msg-err">下載失敗：' + esc(e.message) + '</span>'; }
+};
 </script>
 </body>
 </html>
