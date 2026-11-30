@@ -58,9 +58,9 @@ tr.warn td{background:#fff8e6}
 
     <!-- 日報匯入 -->
     <section data-pane="daily" class="card">
-      <p class="hint">每行一位客人：<b>日期, 門市, 諮詢師, 客別, 體驗金額, 總金額, 客戶姓名, 註記</b>。可用逗號或 Tab 分隔。註記可留空，或填 noVisit、noCount。<br>
+      <p class="hint">每行一位客人：<b>日期, 門市, 諮詢師, 客別, 體驗金額, 總金額, 產品金額, 客戶姓名, 註記</b>。可用逗號或 Tab 分隔。<br>總金額＝體驗＋課程（<b>不含產品</b>）；產品金額＝諮詢師本人賣的自有產品。註記可留空，或填 noVisit、noCount。<br>
       先到「給 Claude 的整理指令」複製指令，連同日報截圖貼到 claude.ai，再把結果貼到下面。</p>
-      <textarea id="dailyText" placeholder="11/26, 館前, 吳凱婷, 新客, 2000, 7999, 張硯婷,&#10;11/26, 館前, 公司, 舊客, 0, 0, 林櫪瑋,"></textarea>
+      <textarea id="dailyText" placeholder="11/26, 館前, 吳凱婷, 新客, 2000, 7999, 0, 張硯婷,&#10;11/26, 館前, 公司, 舊客, 0, 0, 0, 林櫪瑋,"></textarea>
       <div class="row">
         <button class="btn" id="btnCheck">檢查並預覽</button>
         <label class="chk"><input type="checkbox" id="replace" checked>取代相同日期＋門市的舊資料</label>
@@ -193,7 +193,7 @@ function parseDaily(text) {
     if (!line.trim() || /^待確認/.test(line.trim())) return;
     const f = splitLine(line);
     const r = { line: i + 1, raw: line, errs: [], warns: [] };
-    const [d, st, cs, ty, tr, to, nm, note] = f;
+    const [d, st, cs, ty, tr, to, pd, nm, note] = f;
     r.date = toDate(d); if (!r.date) r.errs.push('日期看不懂');
     const S = STORES[(st || '').replace(/店$/, '')];
     if (!S) r.errs.push('門市不認得：' + (st || '空白')); else Object.assign(r, S);
@@ -202,8 +202,8 @@ function parseDaily(text) {
     if (S && r.consultant !== '公司' && !(FIXED[S.storeKey + '|' + S.brandKey] || []).includes(r.consultant))
       r.errs.push(`${r.consultant || '空白'} 不是這間店的固定諮詢師（跑店請填「公司」）`);
     r.type = ty; if (!TYPES.includes(ty)) r.errs.push('客別要是 新客／舊客／舊客體驗');
-    r.trial = toNum(tr); r.total = toNum(to);
-    if (isNaN(r.trial) || isNaN(r.total)) r.errs.push('金額不是數字');
+    r.trial = toNum(tr); r.total = toNum(to); r.product = toNum(pd);
+    if (isNaN(r.trial) || isNaN(r.total) || isNaN(r.product)) r.errs.push('金額不是數字（格式是否少了「產品金額」欄？）');
     r.name = (nm || '').trim(); if (!r.name) r.errs.push('沒有客戶姓名');
     r.note = (note || '').trim();
     if (r.note && !['noVisit','noCount'].includes(r.note)) r.errs.push('註記只能是 noVisit 或 noCount');
@@ -211,7 +211,7 @@ function parseDaily(text) {
     if (!isNaN(r.trial) && !isNaN(r.total) && r.total > 0 && r.total < r.trial) r.warns.push('總金額小於體驗金額');
     if (r.type === '舊客體驗' && r.trial === 0) r.warns.push('舊客體驗卻沒有體驗金額');
     if (r.type === '舊客' && r.trial > 0) r.warns.push('有體驗金額，客別應該是「舊客體驗」');
-    if (f.length > 8 && f.slice(8).some(x => x)) r.warns.push('欄位超過 8 個，多的被忽略');
+    if (f.length > 9 && f.slice(9).some(x => x)) r.warns.push('欄位超過 9 個，多的被忽略');
     rows.push(r);
   });
   // 同日同店同一位客人出現兩次以上，第二次起要有 noVisit／noCount
@@ -231,6 +231,7 @@ function buildRecords(rows) {
     const k = groupKey(r) + '|' + r.consultant;
     if (!map.has(k)) map.set(k, { date:r.date, storeKey:r.storeKey, store:r.store, brand:r.brand, brandKey:r.brandKey, consultant:r.consultant, clients:[] });
     const c = { type:r.type, trial_amt:r.trial, total_amt:r.total, name:r.name };
+    if (r.product > 0) c.product_amt = r.product;
     if (r.note === 'noVisit') c.noVisit = true;
     if (r.note === 'noCount') c.noCount = true;
     map.get(k).clients.push(c);
@@ -239,13 +240,13 @@ function buildRecords(rows) {
 }
 
 function summarize(records) {
-  // 依 日期＋門市＋諮詢師 統計：來客、新客、新客成交、業績（新客＝總額−體驗，其餘＝總額）
+  // 依 日期＋門市＋諮詢師 統計：來客、新客、新客成交、小計（＝體驗＋課程＋產品，對照日報小計欄）
   return records.map(r => {
     let visit = 0, nw = 0, deal = 0, amt = 0;
     r.clients.forEach(c => {
       if (!c.noVisit && !c.noCount) visit++;
       if (c.type === '新客' && !c.noCount) { nw++; if (c.total_amt > c.trial_amt) deal++; }
-      amt += c.type === '新客' ? Math.max(0, c.total_amt - c.trial_amt) : Math.max(c.total_amt, c.trial_amt);
+      amt += Math.max(c.total_amt, c.trial_amt) + (c.product_amt || 0);
     });
     return { ...r, visit, nw, deal, amt };
   });
@@ -269,9 +270,9 @@ $('btnCheck').onclick = () => {
   parsed = { rows, records };
   const sum = summarize(records);
   const groups = [...new Set(records.map(groupKey))];
-  html += '<h3 style="font-size:15px;margin:18px 0 0">預覽（請對照日報小計）</h3><table><tr><th>日期</th><th>門市</th><th>諮詢師</th><th class="num">來客</th><th class="num">新客</th><th class="num">新客成交</th><th class="num">業績</th><th>客人</th></tr>' +
-    sum.map(s => `<tr><td>${s.date.slice(5)}</td><td>${esc(s.store)}${s.brandKey==='ki'?'<span class="pill">原綺</span>':''}</td><td>${esc(s.consultant)}</td><td class="num">${s.visit}</td><td class="num">${s.nw}</td><td class="num">${s.deal}</td><td class="num">${fmt(s.amt)}</td><td style="color:#666">${s.clients.map(c=>esc(c.name)+(c.total_amt?'('+c.total_amt.toLocaleString()+')':'')+(c.noVisit?'*':'')).join('、')}</td></tr>`).join('') + '</table>';
-  html += '<p class="hint" style="margin-top:8px">* = noVisit（不算來客）。業績：新客＝總金額−體驗金額；舊客＝總金額（或體驗金額）。</p>';
+  html += '<h3 style="font-size:15px;margin:18px 0 0">預覽（請對照日報小計）</h3><table><tr><th>日期</th><th>門市</th><th>諮詢師</th><th class="num">來客</th><th class="num">新客</th><th class="num">新客成交</th><th class="num">小計</th><th>客人</th></tr>' +
+    sum.map(s => `<tr><td>${s.date.slice(5)}</td><td>${esc(s.store)}${s.brandKey==='ki'?'<span class="pill">原綺</span>':''}</td><td>${esc(s.consultant)}</td><td class="num">${s.visit}</td><td class="num">${s.nw}</td><td class="num">${s.deal}</td><td class="num">${fmt(s.amt)}</td><td style="color:#666">${s.clients.map(c=>esc(c.name)+(c.total_amt?'('+c.total_amt.toLocaleString()+')':'')+(c.product_amt?'[產品'+c.product_amt.toLocaleString()+']':'')+(c.noVisit?'*':'')).join('、')}</td></tr>`).join('') + '</table>';
+  html += '<p class="hint" style="margin-top:8px">* = noVisit（不算來客）。小計＝總金額（體驗＋課程）＋產品金額，應與日報「小計」欄相同。</p>';
   $('status').innerHTML = `<span class="msg-ok">✔ ${rows.length} 位客人、${records.length} 個諮詢師區塊、${groups.length} 個「日期＋門市」。${warn.length ? '有 ' + warn.length + ' 行提醒請確認。' : ''}</span>`;
   $('preview').innerHTML = html;
   $('btnImport').disabled = false;
@@ -370,14 +371,18 @@ $('btnRbImport').onclick = async () => {
 };
 
 // ───────── 整理指令 ─────────
+const PROMPT_VERSION = 2;
 const DEFAULT_PROMPT = `你是原渥集團業績日報整理助手。我會附上日報截圖，請依下列規則轉成匯入格式，只輸出結果行，不要解釋。
 
 【輸出格式】一行一位客人：
-日期, 門市, 諮詢師, 客別, 體驗金額, 總金額, 客戶姓名, 註記
+日期, 門市, 諮詢師, 客別, 體驗金額, 總金額, 產品金額, 客戶姓名, 註記
 - 日期寫 MM/DD；門市照日報寫（館前、大安、忠孝、東門、板橋、台中、台北原綺、台中原綺）
 - 診所東門＝台北原綺，診所台中＝台中原綺；東門（原渥）日報裡的原綺客 → 門市寫「東門原綺」，諮詢師一律「公司」
 - 客別：新客／舊客／舊客體驗（舊客且有體驗金額＝舊客體驗；館前日報客別寫「館前」＝新客）
-- 體驗金額＝「體驗金額」欄；總金額＝小計（含體驗＋課程＋諮詢師賣的自有產品，不含外來產品）
+- 體驗金額＝「體驗金額」欄
+- 總金額＝體驗金額＋課程金額（不含任何產品）。沒買課程時，總金額＝體驗金額
+- 產品金額＝「自有產品」欄，只算本店諮詢師本人賣的；操作美容師或其他人賣的填 0；外來產品不算
+- 成交判斷靠「總金額＞體驗金額」，所以產品絕對不能加進總金額，否則只買產品的未成交客會被算成成交
 - 金額不要加 $ 和千分位逗號
 - 註記：空白、noVisit 或 noCount
 
@@ -402,6 +407,10 @@ const DEFAULT_PROMPT = `你是原渥集團業績日報整理助手。我會附�
 7. 原綺新客的體驗金額一律填 0，總金額填實付金額。
 8. 同一位客人需要兩行時（例如新客體驗另有一列舊客消耗），第二行客別寫舊客、註記 noVisit。
 
+【業績怎麼算（系統自動計算，供判斷用）】
+- 新客（不計體驗價）：成交＝課程＋產品；未成交＝產品
+- 舊客（計體驗價）：成交＝體驗＋課程＋產品；未成交＝體驗＋產品
+
 【其他】
 - 贈品、贈送堂數不影響金額。
 - 看不清楚或不確定的列，照最可能的寫，並在結果最後另列「待確認：」說明。`;
@@ -409,7 +418,7 @@ const DEFAULT_PROMPT = `你是原渥集團業績日報整理助手。我會附�
 async function loadPrompt() {
   try {
     const s = await getDoc(doc(db, 'settings', 'prompt'));
-    $('promptText').value = s.exists() && s.data().text ? s.data().text : DEFAULT_PROMPT;
+    $('promptText').value = s.exists() && s.data().text && s.data().version === PROMPT_VERSION ? s.data().text : DEFAULT_PROMPT;
   } catch { $('promptText').value = DEFAULT_PROMPT; }
 }
 $('btnCopy').onclick = async () => {
@@ -417,7 +426,7 @@ $('btnCopy').onclick = async () => {
   catch { $('promptText').select(); document.execCommand('copy'); $('promptStatus').innerHTML = '<span class="msg-ok">已複製</span>'; }
 };
 $('btnSavePrompt').onclick = async () => {
-  try { await setDoc(doc(db, 'settings', 'prompt'), { text: $('promptText').value, updatedBy: user.email, updatedAt: serverTimestamp() }); $('promptStatus').innerHTML = '<span class="msg-ok">已儲存</span>'; }
+  try { await setDoc(doc(db, 'settings', 'prompt'), { text: $('promptText').value, version: PROMPT_VERSION, updatedBy: user.email, updatedAt: serverTimestamp() }); $('promptStatus').innerHTML = '<span class="msg-ok">已儲存</span>'; }
   catch (e) { $('promptStatus').innerHTML = '<span class="msg-err">儲存失敗：' + esc(e.message) + '</span>'; }
 };
 
