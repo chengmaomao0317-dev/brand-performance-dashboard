@@ -4428,13 +4428,16 @@ function computeWoRebookData(){
     if(!res[sk][cs][mo]) res[sk][cs][mo]={totalOld:0,newTrial:0,purchased:0,revenue:0};
     const d=res[sk][cs][mo];
     rec.clients.forEach(c=>{
+      // 與諮詢師卡片（calcRetStats）相同規則：
+      // 只有付體驗費的舊客才算新體驗與舊客業績（體驗＋課程＋本人賣的產品）；noVisit／noCount 不計人數
       if(c.type==='舊客'||c.type==='舊客體驗'){
-        d.totalOld++;
-        d.revenue+=(c.total_amt||0);
-        if(c.type==='舊客體驗'){
-          d.revenue+=(c.product_amt||0);
-          d.newTrial++;
-          if(c.total_amt>c.trial_amt) d.purchased++;
+        const trial=c.trial_amt||0, total=c.total_amt||0;
+        const isTrial = c.type==='舊客體驗' || trial>0;
+        if(!c.noCount && !(c.type==='舊客' && c.noVisit)) d.totalOld++;
+        if(isTrial){
+          if(!c.noCount) d.newTrial++;
+          d.revenue += Math.max(total,trial) + (c.product_amt||0);
+          if(total>trial && !c.noCount) d.purchased++;
         }
       }
     });
