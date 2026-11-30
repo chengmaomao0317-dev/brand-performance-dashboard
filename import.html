@@ -64,6 +64,7 @@ tr.warn td{background:#fff8e6}
       <textarea id="dailyText" placeholder="11/26, 館前, 吳凱婷, 新客, 2000, 7999, 0, 張硯婷,&#10;11/26, 館前, 公司, 舊客, 0, 0, 0, 林櫪瑋,"></textarea>
       <div class="row">
         <button class="btn" id="btnCheck">檢查並預覽</button>
+        <button class="btn" id="btnClear">清除</button>
         <label class="chk"><input type="checkbox" id="replace" checked>取代相同日期＋門市的舊資料</label>
         <button class="btn primary" id="btnImport" disabled>確認匯入</button>
       </div>
@@ -78,6 +79,7 @@ tr.warn td{background:#fff8e6}
       <textarea id="rebookText" style="min-height:160px"></textarea>
       <div class="row">
         <button class="btn" id="btnRbCheck">檢查並預覽</button>
+        <button class="btn" id="btnRbClear">清除</button>
         <button class="btn primary" id="btnRbImport" disabled>確認匯入</button>
       </div>
       <div id="rbStatus" style="font-size:14px;margin-top:10px"></div>
@@ -311,6 +313,7 @@ $('btnCheck').onclick = () => {
   $('btnImport').disabled = false;
 };
 $('dailyText').oninput = () => { $('btnImport').disabled = true; };
+$('btnClear').onclick = () => { $('dailyText').value = ''; $('status').innerHTML = ''; $('preview').innerHTML = ''; parsed = null; $('btnImport').disabled = true; $('dailyText').focus(); };
 
 // ───────── 日報：寫入 ─────────
 $('btnImport').onclick = async () => {
@@ -382,6 +385,7 @@ $('btnRbCheck').onclick = () => {
   $('btnRbImport').disabled = false;
 };
 $('rebookText').oninput = () => { $('btnRbImport').disabled = true; };
+$('btnRbClear').onclick = () => { $('rebookText').value = ''; $('rbStatus').innerHTML = ''; $('rbPreview').innerHTML = ''; rbParsed = null; $('btnRbImport').disabled = true; $('rebookText').focus(); };
 $('btnRbImport').onclick = async () => {
   if (!rbParsed || !user) return;
   if (!confirm('會取代這些月份、門市原有的諮詢師回約明細，確定匯入？')) return;
