@@ -2710,6 +2710,8 @@ function refreshAll(){
   renderTab3();
   renderTab4();
   renderAchMatrix();
+  // 週報簡表的月份按鈕要等 Google Sheet 同步完才有資料，同步後重畫一次
+  try{ renderWeeklyTab(); }catch(e){ console.warn(e); }
 }
 
 // ══════════════════════════════════════════
@@ -5318,7 +5320,9 @@ function _msCs(bk, notes){
 }
 function renderMonthlySummary(){
   const el = document.getElementById('monthly-summary-body'); if(!el) return;
-  const idx = (typeof _wrMoIdx!=='undefined') ? _wrMoIdx : new Date().getMonth();
+  // 每月總結是月結回顧：選到「本月」時（月份還沒結束），自動改看上個月
+  let idx = (typeof _wrMoIdx!=='undefined') ? _wrMoIdx : new Date().getMonth();
+  if(idx===new Date().getMonth() && idx>0) idx--;
   const ym = `${new Date().getFullYear()}-${String(idx+1).padStart(2,'0')}`;
   const draw = () => {
     const notes = _msNotes[ym] || {};
