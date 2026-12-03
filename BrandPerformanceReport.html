@@ -5320,9 +5320,9 @@ function _msCs(bk, notes){
 }
 function renderMonthlySummary(){
   const el = document.getElementById('monthly-summary-body'); if(!el) return;
-  // 每月總結是月結回顧：選到「本月」時（月份還沒結束），自動改看上個月
-  let idx = (typeof _wrMoIdx!=='undefined') ? _wrMoIdx : new Date().getMonth();
-  if(idx===new Date().getMonth() && idx>0) idx--;
+  // 每月總結是月結回顧：只有選到已結束的月份才顯示；選到本月（尚未結束）時不顯示
+  const idx = (typeof _wrMoIdx!=='undefined') ? _wrMoIdx : new Date().getMonth();
+  if(idx>=new Date().getMonth()){ el.innerHTML=''; return; }
   const ym = `${new Date().getFullYear()}-${String(idx+1).padStart(2,'0')}`;
   const draw = () => {
     const notes = _msNotes[ym] || {};
