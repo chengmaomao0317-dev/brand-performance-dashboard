@@ -983,11 +983,12 @@ window.__csReady = (async () => {
     const FB = 'https://www.gstatic.com/firebasejs/10.12.2/';
     // 設定值直接寫在這裡（不用 import 檔案），電腦上直接打開 HTML 也讀得到雲端資料
     const firebaseConfig = { apiKey: "AIzaSyBky02bKmEFXmGhUFwC_sfDIcjwqUUViE8", authDomain: "brand-performance-f8b01.firebaseapp.com", projectId: "brand-performance-f8b01", storageBucket: "brand-performance-f8b01.firebasestorage.app", messagingSenderId: "101750341824", appId: "1:101750341824:web:99a17cc71ec35bd209ad25" };
-    const [{ initializeApp }, { getFirestore, collection, getDocs, doc, getDoc }] = await Promise.all([
-      import(FB + 'firebase-app.js'), import(FB + 'firebase-firestore.js')
+    const [{ initializeApp }, { getFirestore, collection, getDocs, doc, getDoc, setDoc }, { getAuth }] = await Promise.all([
+      import(FB + 'firebase-app.js'), import(FB + 'firebase-firestore.js'), import(FB + 'firebase-auth.js')
     ]);
-    const db = getFirestore(initializeApp(firebaseConfig));
-    window.__fs = { db, doc, getDoc };
+    const fbApp = initializeApp(firebaseConfig);
+    const db = getFirestore(fbApp);
+    window.__fs = { db, doc, getDoc, setDoc, auth: getAuth(fbApp) };
     const [cs, ki] = await Promise.all([getDocs(collection(db, 'cs_months')), getDocs(collection(db, 'ki_rebook'))]);
     const records = [];
     cs.docs.sort((a, b) => a.id.localeCompare(b.id)).forEach(d => records.push(...(d.data().records || [])));
@@ -4813,9 +4814,38 @@ const NC_STORE_LABELS = {
 
 let _ncEditing = false;
 
-function openNcModal(){
+// 每月新客目標存在 Firestore settings/nc_tgt_YYYY-MM；沒存過的月份用上面的預設值
+const NC_TGT_DEFAULT = { ...NC_TGT };
+const NC_EDITORS = ['chengmaomao0317@gmail.com','jatw14701@gmail.com','lalueur.marketing@gmail.com'];
+function _ncYm(){
+  const now = new Date();
+  const moIdx = (typeof _curMoTab!=='undefined') ? _curMoTab : now.getMonth();
+  return `${now.getFullYear()}-${String(moIdx+1).padStart(2,'0')}`;
+}
+async function _ncLoadTgt(){
+  Object.assign(NC_TGT, NC_TGT_DEFAULT);
+  if(!window.__fs) return;
+  try{
+    const { db, doc, getDoc } = window.__fs;
+    const snap = await getDoc(doc(db,'settings','nc_tgt_'+_ncYm()));
+    if(snap.exists()) Object.keys(NC_TGT_DEFAULT).forEach(k=>{ const v=snap.data()[k]; if(typeof v==='number') NC_TGT[k]=v; });
+  }catch(e){ console.warn('新客目標讀取失敗', e); }
+}
+async function _ncSaveTgt(){
+  const fs = window.__fs;
+  const u = fs && fs.auth && fs.auth.currentUser;
+  if(!u || !NC_EDITORS.includes(u.email)){
+    alert('目標只會暫時套用在這個畫面，沒有存到雲端。\n要永久儲存，請先到「資料匯入」頁用編輯者帳號登入，再回來調整。');
+    return;
+  }
+  try{
+    await fs.setDoc(fs.doc(fs.db,'settings','nc_tgt_'+_ncYm()), { ...NC_TGT, updatedBy:u.email, updatedAt:new Date().toISOString() });
+  }catch(e){ alert('儲存失敗：'+e.message); }
+}
+async function openNcModal(){
   _ncEditing = false;
   document.getElementById('ncEditBtn').textContent = '✏ 調整目標';
+  await _ncLoadTgt();
   renderNcModal();
   document.getElementById('ncOverlay').classList.add('open');
 }
@@ -4823,6 +4853,7 @@ function closeNcModal(){
   document.getElementById('ncOverlay').classList.remove('open');
 }
 function toggleNcEdit(){
+  if(_ncEditing) _ncSaveTgt();
   _ncEditing = !_ncEditing;
   document.getElementById('ncEditBtn').textContent = _ncEditing ? '✔ 完成' : '✏ 調整目標';
   renderNcModal();
