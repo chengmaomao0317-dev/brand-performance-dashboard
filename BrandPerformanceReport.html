@@ -5223,9 +5223,10 @@ function renderWeeklyTab(){
     const kiProd = calcStoreProd(kiKey);
     const woProd = calcStoreProd(woKey);
     const total  = kiRev + woRev;
-    const kiTgt  = getTarget(kiKey);
+    // Sheet 上原綺的目標是「原綺＋原渥」兩店合計（例：台北 730萬 = 原綺630 + 東門100），不能再加一次
     const woTgt  = getTarget(woKey);
-    const tgt    = kiTgt + woTgt;
+    const tgt    = getTarget(kiKey);
+    const kiTgt  = Math.max(0, tgt - woTgt);
     const ach    = tgt>0?total/tgt:null;
     const barW   = tgt>0?Math.min(100,total/tgt*100):0;
     const kiBarW = kiTgt>0?Math.min(100,kiRev/kiTgt*100):0;
