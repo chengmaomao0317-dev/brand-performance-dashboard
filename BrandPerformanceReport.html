@@ -983,12 +983,12 @@ window.__csReady = (async () => {
     const FB = 'https://www.gstatic.com/firebasejs/10.12.2/';
     // 設定值直接寫在這裡（不用 import 檔案），電腦上直接打開 HTML 也讀得到雲端資料
     const firebaseConfig = { apiKey: "AIzaSyBky02bKmEFXmGhUFwC_sfDIcjwqUUViE8", authDomain: "brand-performance-f8b01.firebaseapp.com", projectId: "brand-performance-f8b01", storageBucket: "brand-performance-f8b01.firebasestorage.app", messagingSenderId: "101750341824", appId: "1:101750341824:web:99a17cc71ec35bd209ad25" };
-    const [{ initializeApp }, { getFirestore, collection, getDocs, doc, getDoc, setDoc }, { getAuth }] = await Promise.all([
+    const [{ initializeApp }, { getFirestore, collection, getDocs, doc, getDoc, setDoc }, { getAuth, GoogleAuthProvider, signInWithPopup }] = await Promise.all([
       import(FB + 'firebase-app.js'), import(FB + 'firebase-firestore.js'), import(FB + 'firebase-auth.js')
     ]);
     const fbApp = initializeApp(firebaseConfig);
     const db = getFirestore(fbApp);
-    window.__fs = { db, doc, getDoc, setDoc, auth: getAuth(fbApp) };
+    window.__fs = { db, doc, getDoc, setDoc, auth: getAuth(fbApp), login: (a) => signInWithPopup(a, new GoogleAuthProvider()) };
     const [cs, ki] = await Promise.all([getDocs(collection(db, 'cs_months')), getDocs(collection(db, 'ki_rebook'))]);
     const records = [];
     cs.docs.sort((a, b) => a.id.localeCompare(b.id)).forEach(d => records.push(...(d.data().records || [])));
@@ -4833,13 +4833,17 @@ async function _ncLoadTgt(){
 }
 async function _ncSaveTgt(){
   const fs = window.__fs;
-  const u = fs && fs.auth && fs.auth.currentUser;
+  if(!fs){ alert('雲端連線尚未完成，目標沒有存到。請重新整理後再試一次。'); return; }
+  try{ if(fs.auth.authStateReady) await fs.auth.authStateReady(); }catch(e){}
+  let u = fs.auth.currentUser;
   if(!u || !NC_EDITORS.includes(u.email)){
-    alert('目標只會暫時套用在這個畫面，沒有存到雲端。\n要永久儲存，請先到「資料匯入」頁用編輯者帳號登入，再回來調整。');
-    return;
+    if(!confirm('要把目標存到雲端，需要用編輯者的 Google 帳號登入。現在登入嗎？')) return;
+    try{ u = (await fs.login(fs.auth)).user; }catch(e){ alert('登入失敗：'+e.message); return; }
+    if(!NC_EDITORS.includes(u.email)){ alert(u.email+' 不是編輯者帳號，目標沒有存到。'); return; }
   }
   try{
     await fs.setDoc(fs.doc(fs.db,'settings','nc_tgt_'+_ncYm()), { ...NC_TGT, updatedBy:u.email, updatedAt:new Date().toISOString() });
+    const sub=document.getElementById('ncSub'); if(sub) sub.textContent += '　✔ 目標已儲存';
   }catch(e){ alert('儲存失敗：'+e.message); }
 }
 async function openNcModal(){
