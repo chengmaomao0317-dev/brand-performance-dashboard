@@ -4889,7 +4889,10 @@ function openSpModal(){
   function sd(sk){
     const s=snap[sk]||{}, d=DATA[sk]||{};
     const mtd = s.total_rev||0;
-    const tgt = s.target||(d.monthly_tgt?d.monthly_tgt[moIdx]:0)||(d.target_h1?Math.round(d.target_h1/6):0)||0;
+    let tgt = s.target||(d.monthly_tgt?d.monthly_tgt[moIdx]:0)||(d.target_h1?Math.round(d.target_h1/6):0)||0;
+    // Sheet 上原綺目標是兩店合計，扣掉同址原渥店才是原綺單店目標（台北扣東門、台中扣原渥台中）
+    const pair = {ki_taipei:"wo_dongmen", ki_taichung:"wo_taichung"}[sk];
+    if(pair && s.target){ const ps=snap[pair]||{}; const pd=DATA[pair]||{}; const pt=ps.target||(pd.monthly_tgt?pd.monthly_tgt[moIdx]:0)||0; tgt=Math.max(0,tgt-pt); }
     const ach = tgt>0?mtd/tgt:null;
     return {mtd,tgt,ach};
   }
