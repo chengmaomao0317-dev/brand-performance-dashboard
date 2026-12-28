@@ -2285,16 +2285,14 @@ function renderAchMatrix(){
   }
   function moCell(key,i){
     const m=DATA[key].months&&DATA[key].months[i];
-    // Fall back to MO_SNAP_DATA for months not yet in the main store sheet (e.g. current month)
-    if(!m||m.rev===0){
-      const snap=MO_SNAP_DATA[i]&&MO_SNAP_DATA[i][key];
-      if(snap&&snap.total_rev>0){
-        const tgt=snap.target||(DATA[key].monthly_tgt?DATA[key].monthly_tgt[i]:0)||(DATA[key].target_h1/6)||0;
-        const ach=tgt>0?snap.total_rev/tgt:null;
-        return`<td>${chip(ach)}<div class="mch-rev">${fmtM(snap.total_rev)}</div></td>`;
-      }
-      return`<td>${chip(null)}</td>`;
+    // 優先用 MO_SNAP_DATA（與「每月業績狀況進度」同一來源），沒有才用門市總表
+    const snap=MO_SNAP_DATA[i]&&MO_SNAP_DATA[i][key];
+    if(snap&&snap.total_rev>0){
+      const tgt=snap.target||(DATA[key].monthly_tgt?DATA[key].monthly_tgt[i]:0)||(DATA[key].target_h1/6)||0;
+      const ach=tgt>0?snap.total_rev/tgt:null;
+      return`<td>${chip(ach)}<div class="mch-rev">${fmtM(snap.total_rev)}</div></td>`;
     }
+    if(!m||m.rev===0) return`<td>${chip(null)}</td>`;
     return`<td>${chip(m.achieve)}<div class="mch-rev">${fmtM(m.rev)}</div></td>`;
   }
   function storeRow(key){
